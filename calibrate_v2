@@ -1,0 +1,387 @@
+# -*- coding: utf-8 -*-
+"""
+Spyder Editor
+
+This is a temporary script file.
+"""
+import numpy as np
+import matplotlib.pyplot as plt
+# MPL_draw_box_blit_v2 is my own module
+from MPL_draw_box_blit_v2 import draw_box
+
+
+# -------------------- Choose a file to use for calibration --------------------
+import tkinter as tk
+from tkinter.filedialog import askopenfilename
+
+def prompt_file():
+    """Create a Tk file dialog and cleanup when finished"""
+    window = tk.Tk()
+    window.wm_attributes('-topmost', 1)
+    window.withdraw()
+    fts = (('PNG files', '*.PNG'),('png files', '*.png'),('JPEG files', '*.JPEG'),('jpeg files', '*.jpeg'),('TIFF files', '*.TIFF'))
+    calibration_image = askopenfilename(title="Choose a Logfile", initialdir="./", parent=window,
+                                        filetypes=fts)
+    window.destroy()
+    return calibration_image
+
+calibration_image = prompt_file()
+
+test = False
+# Load and plot the image
+image = plt.imread(calibration_image)
+if test:
+    plt.figure()
+    plt.imshow(image, cmap='gray')
+    plt.title("Raw Data")
+    plt.show()
+
+
+
+#%% Convert to grayscale if not already
+def rgb2gray(rgb):  # https://en.wikipedia.org/wiki/Grayscale#Converting_color_to_grayscale
+    return np.dot(rgb[...,:3], [0.2990, 0.5870, 0.1140])
+
+def convert_to_greyscale(image):
+    if image.shape[-1] == 4:
+        return np.dot(image[:,:,:3][...,:3], [0.2990, 0.5870, 0.1140])
+    elif image.shape[-1] == 3:
+        return np.dot(image[...,:3], [0.2990, 0.5870, 0.1140])
+    else:
+        return image
+
+image = convert_to_greyscale(image)
+
+
+
+#%% Select a region to consider (will only actually crop in the y direction)
+x0,y0, x1,y1 = draw_box(image, title="Select y-region to consider")
+image_cropped = image[y0:y1, :]
+
+# Average the cropped image along the y axis (need to crop first as the lines are curved)
+data = np.mean(image_cropped, axis=0)
+pixels = np.arange(len(data))
+
+# Plot the resulting intensity spectrum
+fig, [ax,bx] = plt.subplots(2,1, figsize=[10,4], sharex=True, tight_layout=True)
+ax.imshow(image_cropped, cmap='Greys_r')
+ax.set_title("Cropped Image")
+ax.axis('off')
+
+bx.plot(pixels, data)
+bx.set_title("Averaged Intensity Spectrum")
+
+plt.subplots_adjust(hspace=-0.5)
+plt.show()
+
+
+
+#%% Plot the intensity spectrum and select peaks for calibration
+data = np.mean(image_cropped, axis=0)
+pixels = np.arange(len(data))
+
+from MPL_select_peaks import pick_peaks
+coords = pick_peaks(pixels, data)
+
+# Cd main lines at ~467nm, 480nm, 509nm, 644nm
+# Hg main lines at ~405nm, 436nm, 546nm, 579nm
+# H main lines at ~434nm, 486nm, 656.5nm
+# Na main doublet at 589.2/589.8, other doublet at 568.4/569.0
+
+# Type the theoretical wavelength values of the peaks you have selected
+# Use the code at the end of this file to check NIST database
+print("\nPixels of marked peaks:", end=' '), print([f"{i:.1f}" for i in coords])
+wavelengths = input("What are the theoretical wavelengths (comma separated) of the peaks you marked:")
+wavelengths = [float(i) for i in wavelengths.split(',')]
+
+try:
+    assert len(wavelengths) == len(coords)
+    print([f"{i:.1f}nm " for i in wavelengths])
+except:
+    print("\nNumber of comma-separated wavelengths entered does not equal number of peaks marked on plot, try again!")
+    print("\nPixels of marked peaks:", end=' '), print([f"{i:.1f}" for i in coords])
+    wavelengths = input("What are the theretical wavelengths (comma separated) of the peaks you marked:")
+    wavelengths = [float(i) for i in wavelengths.split(',')]
+    print([f"{i:.1f}nm " for i in wavelengths])
+    assert len(wavelengths) == len(coords), "Still num of entered values not equal to number of marked peaks..."
+
+
+
+#%% Get the calibration ratio
+slope, intercept = np.polyfit(wavelengths, coords, 1)
+# y = m*x + c    x is wavelengths, y is coords=pixels
+def pixel2wl(pixels): return (pixels-intercept)/slope
+def wl2pixel(wl): return slope*wl + intercept
+
+xmin, xmax = min(wavelengths)-25, max(wavelengths)+25
+x = np.arange(xmin, xmax)
+y = wl2pixel(x)
+
+fig, ax = plt.subplots(1,1, figsize=[8,5], tight_layout=True)
+ax.scatter(wavelengths, coords, s=8**2)
+ax.plot(x, y, lw=2.0, ls='--', c='r', alpha=0.5, label='linear fit')
+
+#ax.set_title("Calibration")
+ax.set_xlabel("Wavelength (nm)")
+ax.set_ylabel("Pixels")
+
+#ax.grid()
+#ax.legend()
+#ax.text(0.9, 0.1, s=f"{slope:.3f} pixel/nm", fontsize=14,
+        #ha='right', va='bottom', transform=ax.transAxes)
+
+plt.show()
+
+# R squared value
+pixel_fit = np.polyval([slope, intercept], wavelengths)
+ss_res = np.sum((np.array(coords) - pixel_fit)**2)
+ss_tot = np.sum((np.array(coords) - np.mean(coords))**2)
+r_squared = 1 - (ss_res / ss_tot)
+print(f"\nR² value: {r_squared:.6f}")
+print(f"Calibration ratio: {1/slope:.4f} nm/pixel")
+
+# Calibrated wavelengths and errors table
+calibrated_wavelengths = [pixel2wl(p) for p in coords]
+errors_nm = [cal - known for cal, known 
+             in zip(calibrated_wavelengths, wavelengths)]
+errors_percent = [abs(e/k)*100 for e, k 
+                  in zip(errors_nm, wavelengths)]
+
+print("\nCalibration Results")
+print(f"{'Line':<10} {'Known (nm)':<12} {'Pixel':<10} "
+      f"{'Calibrated (nm)':<18} {'Error (nm)':<12} {'Error (%)':<10}")
+print("-" * 72)
+
+line_names = ['Violet', 'Blue', 'Green', 'Red']
+for line, known, pixel, cal, err_nm, err_pc in zip(
+        line_names, wavelengths, coords,
+        calibrated_wavelengths, errors_nm, errors_percent):
+    print(f"{line:<10} {known:<12.1f} {pixel:<10.1f} "
+          f"{cal:<18.2f} {err_nm:<12.3f} {err_pc:<10.4f}")
+
+print(f"\nMean difference: "
+      f"{np.mean([abs(e) for e in errors_nm]):.3f} nm")
+
+print(f"Slope: {slope:.4f}")
+print(f"y-intercept: {intercept:.4f}")
+
+#%% Plot a new image with the calibrated x-axis
+test_image = plt.imread(prompt_file())
+test_image = convert_to_greyscale(test_image)
+
+x0,y0, x1,y1 = draw_box(test_image, title="Select y-region to consider")
+test_image_cropped = test_image[y0:y1, :]
+data = np.mean(test_image_cropped, axis=0)
+pixels = np.arange(len(data))
+
+# Plot the resulting intensity spectrum
+fig, [ax,bx] = plt.subplots(2,1, figsize=[10,5], sharex=True, tight_layout=True)
+ax.imshow(test_image_cropped, cmap='Greys_r')
+#ax.set_title("Image Cropped")
+ax.axis('off')
+
+bx.plot(pixels, data)
+#bx.set_title("Averaged Intensity Spectrum")
+bx.set_xlabel("Wavelength (nm)")
+#bx.grid()
+
+# Set the axis limits using wavelengths converted to pixels
+wl_min, wl_max = 300, 800
+bx.set_xticks(wl2pixel(np.arange(wl_min, wl_max+1, 100)), np.arange(wl_min, wl_max+1, 100))
+bx.set_xlim(wl2pixel(wl_min), wl2pixel(wl_max))
+
+plt.subplots_adjust(hspace=-0.2)
+plt.show()
+
+#%% Absorption spectrum
+# reference spectrum
+ref_image = plt.imread(prompt_file())
+ref_image = convert_to_greyscale(ref_image)
+x0, y0, x1, y1 = draw_box(ref_image, title="Select y-region")
+ref_cropped = ref_image[y0:y1, :]
+ref_data = np.mean(ref_cropped, axis=0)
+
+# sample spectrum
+sample_image = plt.imread(prompt_file())
+sample_image = convert_to_greyscale(sample_image)
+x0, y0, x1, y1 = draw_box(sample_image, title="Select y-region")
+sample_cropped = sample_image[y0:y1, :]
+sample_data = np.mean(sample_cropped, axis=0)
+
+# Calculate Absorbance: A = -log10(I_sample / I_reference)
+# Clip to avoid log(0) or negative values from noise
+ratio = np.clip(sample_data / np.clip(ref_data, 1e-6, None), 1e-6, None)
+absorbance = -np.log10(ratio)
+
+pixels = np.arange(len(ref_data))
+
+# PLot reference, sample, and absorption
+fig, (ax, bx, cx) = plt.subplots(3, 1, figsize=[10, 8], sharex=True, tight_layout=True)
+
+ax.imshow(ref_cropped, cmap='Greys_r', aspect='auto')
+ax.set_ylabel("Reference", fontsize=9)
+ax.axis('off')
+
+bx.plot(pixels, ref_data, label='Reference', color='steelblue')
+bx.plot(pixels, sample_data, label='Sample', color='darkorange')
+bx.set_ylabel("Intensity")
+#bx.legend()
+
+cx.plot(pixels, absorbance, color='darkgreen')
+cx.set_ylabel("Absorbance")
+cx.set_xlabel("Wavelength (nm)")
+cx.axhline(0, color='gray', linewidth=0.8, linestyle='--')
+
+wl_min, wl_max = 400, 800
+for ax_ in [bx, cx]:
+    ax_.set_xticks(wl2pixel(np.arange(wl_min, wl_max + 1, 100)),
+                   np.arange(wl_min, wl_max + 1, 100))
+    ax_.set_xlim(wl2pixel(wl_min), wl2pixel(wl_max))
+
+plt.subplots_adjust(hspace=0.05)
+plt.show()
+
+#%% FWHM measurement by Gaussian fitting
+from scipy.optimize import curve_fit
+
+def gaussian(x, amplitude, mean, sigma):
+    return amplitude * np.exp(-((x - mean)**2) / (2 * sigma**2))
+
+# Convert pixel array to wavelength array using calibration
+wavelengths_array = pixel2wl(pixels)
+cadmium_lines = {
+    'Violet': (462, 472, 467),
+    'Blue':   (475, 485, 480),
+    'Green':  (504, 514, 509),
+    'Red':    (639, 649, 644)
+}
+
+print("FWHM Results:")
+print(f"{'Line':<10} {'Centre (nm)':<15} {'FWHM (nm)':<12} {'Known (nm)':<12}")
+print("-" * 50)
+
+fwhm_results = {}
+fig, axes = plt.subplots(2, 2, figsize=(10, 6), tight_layout=True)
+axes = axes.flatten()
+
+for idx, (line_name, (wl_low, wl_high, wl_known)) in enumerate(
+        cadmium_lines.items()):
+    
+    # Select region around peak
+    mask = (wavelengths_array > wl_low) & (wavelengths_array < wl_high)
+    x_peak = wavelengths_array[mask]
+    y_peak = data[mask]
+    
+    # Initial parameter guesses
+    p0 = [max(y_peak), wl_known, 1.0]
+    
+    try:
+        popt, pcov = curve_fit(gaussian, x_peak, y_peak, p0=p0)
+        amplitude, centre, sigma = popt
+        fwhm = 2 * np.sqrt(2 * np.log(2)) * abs(sigma)
+        fwhm_results[line_name] = (centre, fwhm)
+        
+        print(f"{line_name:<10} {centre:<15.2f} {fwhm:<12.3f} {wl_known:<12.1f}")
+        
+        # Plot the fit
+        x_fit = np.linspace(wl_low, wl_high, 200)
+        axes[idx].plot(x_peak, y_peak, 'b.', label='Data')
+        axes[idx].plot(x_fit, gaussian(x_fit, *popt), 
+                      'r--', label=f'Gaussian fit\nFWHM = {fwhm:.2f} nm')
+        axes[idx].set_title(f'{line_name} line ({wl_known} nm)')
+        axes[idx].set_xlabel('Wavelength (nm)')
+        axes[idx].set_ylabel('Intensity')
+        axes[idx].legend(fontsize=8)
+        axes[idx].grid(alpha=0.3)
+        
+    except RuntimeError:
+        print(f"{line_name:<10} Gaussian fit failed — "
+              f"try adjusting wavelength bounds")
+
+fwhm_values = [v[1] for v in fwhm_results.values()]
+if fwhm_values:
+    print(f"\nMean FWHM: {np.mean(fwhm_values):.3f} nm")
+    print(f"Min FWHM:  {min(fwhm_values):.3f} nm")
+    print(f"Max FWHM:  {max(fwhm_values):.3f} nm")
+
+plt.suptitle('Gaussian fits to Cadmium calibration lines', fontsize=12)
+plt.show()
+
+#%% Get Theoretical lines from NIST database
+if True:
+    """
+    pip install ASDCache
+    to install this module which interfaces the NIST database, to get calculated emission spectra
+    """
+    from ASDCache import SpectraCache
+    nist = SpectraCache()
+    # 
+    element = 'Ne'
+    
+    try: lines = nist.fetch(element0, wl_range=(400, 750))
+    except: lines = nist.fetch(element + " I", wl_range=(400, 750))
+    
+    wl = np.array( lines['obs_wl_vac(nm)'] )
+    
+    eV_in_wn = 8065.544  # convert wavenumber in 1/cm to energy in eV
+    Te = 0.5  # Effective electron temp which determines ionisation states - not pertinent
+    # Real intensity calculated as per https://antoinetue.github.io/ASDCache/examples/
+    I = np.array( lines["Aki(s^-1)"] * lines.g_k * np.exp(-lines["Ek(cm-1)"] / eV_in_wn / Te) )
+    
+    real_inds = ~(np.isnan(wl) | np.isnan(I))
+    wl, I = wl[real_inds], I[real_inds]
+    
+    # Ignore lines less than 1% of main peak
+    real_inds = I > I.max()/1000
+    wl, I = wl[real_inds], I[real_inds]
+    I *= 1000/I.max()
+    
+    # Assume a Gaussian form for all peaks to make a fake spectrum
+    def gauss(x, x0, sigma, A):
+        return A * np.exp(-(x - x0)**2 / (2 * sigma**2))
+    
+    x = np.arange(400, 750, 0.25)
+    
+    # Can use a log scale - helps where one or two lines are very dominant, drown others
+    use_log_scale = False
+    
+    y = 0.0*x
+    for wl_0, h in zip(wl,I):
+        y += gauss(x, wl_0, 1, (np.log10(h) if use_log_scale else h))
+    
+    """
+    pip install colorpy
+    to install this module which contains proper wavelength to colour conversion functions
+    The colorpy module is very old and I had to manually update all the "print", "raise" functions
+    """
+    # power between 0 and 1 reduce the effect of dimming less intense lines for better visibility
+    dimming = 0.4
+
+    # Plot the resulting intensity spectrum
+    fig, [ax,bx] = plt.subplots(2,1, figsize=[10,4], sharex=True, tight_layout=True)
+    
+    ax.plot(x, y)
+    #ax.set_title("Calculated Intensity Spectrum")
+    
+    #bx.set_title("Calculated Emission Spectrum")
+    bx.set_yticks([])
+    bx.set_xlabel("Wavelength (nm)")
+    try:
+        from colorpy.ciexyz import xyz_from_wavelength
+        from colorpy.colormodels import irgb_string_from_xyz
+        def  wl_2_hex(wl):
+            return irgb_string_from_xyz(xyz_from_wavelength(wl))
+        
+        for wl_0,I_0 in zip(wl,I):
+            bx.axvline(wl_0, lw=4.0, c=wl_2_hex(wl_0), alpha=(I_0/I.max())**dimming)
+    except ImportError:
+        for wl_0,I_0 in zip(wl,I):
+            bx.axvline(wl_0, lw=4.0, c='w', alpha=(I_0/I.max())**dimming)
+    bx.patch.set_facecolor('k')
+    
+    plt.subplots_adjust(hspace=-0.5)
+    plt.show()
+    
+    # Print the main values
+    for i in range(len(wl)):
+        print(f"{wl[i]:.1f}nm - {I[i]:.1f}")
