@@ -1,0 +1,87 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Thu Mar 12 00:05:35 2026
+
+@author: eljac
+"""
+import matplotlib.pyplot as plt
+# Use IPython to get an interactive plot if using spyder or similar IDE
+import IPython
+shell = IPython.get_ipython()
+shell.enable_matplotlib(gui='qt')
+
+coords = []
+run = True
+
+def pick_peaks(x, y):
+    # --------------- Interactive matplotlib plot to select peaks by double click ---------------
+    from matplotlib.widgets import Button
+    
+    fig, ax = plt.subplots(1,1, figsize=(13,7))
+    
+    # Global variable to change to close while loop
+    def on_close(event):
+        global run
+        run = False
+    
+    def on_click(event):
+        if event.dblclick:
+            global coords
+            coords.append(event.xdata)
+    
+    cid = fig.canvas.mpl_connect('button_press_event', on_click)
+    fig.canvas.mpl_connect('close_event', on_close)
+    
+    # Define buttons to clear points saved with double clicks
+    class button:
+        def clear_previous(self, event):
+            global coords
+            if len(coords) > 1: coords.pop()
+    
+        def clear_all(self, event):
+            global coords
+            coords = []
+                
+    # Set up the buttons: positions; initialisation; linkage to functions in button class
+    y_pos  =  [0.79, 0.7]
+    heights = [0.075, 0.075]
+    back_pos, clear_all_pos = [plt.axes([0.135, i, 0.1, j]) for i,j in zip(y_pos, heights)]
+    
+    btns = button()
+    btn_back = Button(back_pos, 'Back')
+    btn_clear_all = Button(clear_all_pos, 'Clear')
+    btn_back.on_clicked(btns.clear_previous)
+    btn_clear_all.on_clicked(btns.clear_all)
+    
+    for btn in [btn_back, btn_clear_all]: btn.label.set_fontsize(20)
+    
+    def plot_data():
+        ax.set_xlabel('Pixels')
+        ax.set_ylabel('Intensity')
+        ax.set_title('Zoom in and double click your peaks, then close the window.')
+    
+        ax.plot(x, y, lw=1.5, label='Data', zorder=5)
+    
+        # Plot the chosen points
+        if len(coords) >= 1:
+            [ax.axvline(coord, ls='--', c='r', lw=2.0) for coord in coords]
+    
+        ax.grid(True, zorder=0)
+    
+    plot_data()
+    
+    def update_plot():
+        # Push current state so zoom is not reset every loop
+        fig.canvas.toolbar.push_current()
+        ax.cla()    # clear axes
+        fig.canvas.toolbar.back()
+        plot_data()
+        plt.pause(0.2)
+    
+    while run:
+        update_plot()
+    
+    # fig.canvas.mpl_disconnect(cid)
+    # plt.close()
+    
+    return coords
