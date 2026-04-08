@@ -1,0 +1,147 @@
+# -*- coding: utf-8 -*-
+"""
+Created on Tue Jul  2 18:40:49 2024
+
+@author: Jack O'Brien
+
+Adapted from:
+    https://matplotlib.org/stable/users/explain/figure/event_handling.html#event-attributes
+See also:
+    https://matplotlib.org/stable/api/_as_gen/matplotlib.pyplot.bar.html
+    https://matplotlib.org/stable/api/_as_gen/matplotlib.patches.Rectangle.html
+
+
+"""
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+
+class DrawBox:
+    clicked = False  # Make note of when box is clicked and unclicked
+
+    def __init__(self, rect, unfinished=False):
+        self.rect = rect
+        self.ax = rect.axes
+        self.canvas = rect.figure.canvas
+        self.background = None
+        self.unfinished = unfinished
+        self.set_corners()
+        self.connect()
+
+    def set_corners(self):
+        # Set corner positions for easy access
+        (x0, y0) = self.rect.get_xy()
+        (x1, y1) = (x0 + self.rect.get_width(), y0 + self.rect.get_height())
+        self.corners = [min(int(x0),int(x1)), min(int(y0),int(y1)),
+                        max(int(x0),int(x1)), max(int(y0),int(y1))]
+
+    def connect(self):
+        """Connect to all the events we need."""
+        self.cidpress = self.canvas.mpl_connect('button_press_event', self.on_press)
+        self.cidrelease = self.canvas.mpl_connect('button_release_event', self.on_release)
+        self.cidmotion = self.canvas.mpl_connect('motion_notify_event', self.on_motion)
+        self.cidclose = self.canvas.mpl_connect('close_event', self.on_close)
+
+    def on_press(self, event):
+        """Check whether mouse is over us; if so, store some data."""
+        if (event.inaxes != self.ax):
+            return
+
+        # Set the new rectangle anchor point as the clicked position
+        self.rect.set_xy([event.xdata, event.ydata])
+        DrawBox.clicked = True
+
+        # draw everything but the selected rectangle and store the pixel buffer
+        self.rect.set_animated(True)
+        self.canvas.draw()
+        self.background = self.canvas.copy_from_bbox(self.ax.bbox)
+        # now redraw just the rectangle
+        self.ax.draw_artist(self.rect)
+        # and blit just the redrawn area
+        self.canvas.blit(self.ax.bbox)
+
+    def on_motion(self, event):
+        """Move the rectangle if the mouse is over us."""
+        if (event.inaxes != self.ax or DrawBox.clicked == False):
+            return
+        # Define the rectangle from the anchor point to the current mouse position
+        (x0, y0) = self.rect.get_xy()
+        self.rect.set_width(event.xdata - x0)
+        self.rect.set_height(event.ydata - y0)
+
+        # restore the background region
+        self.canvas.restore_region(self.background)
+        # redraw just the current rectangle
+        self.ax.draw_artist(self.rect)
+        # blit just the redrawn area
+        self.canvas.blit(self.ax.bbox)
+
+    def on_release(self, event):
+        """Clear button press information."""
+        DrawBox.clicked = False
+
+        # turn off the rect animation property and reset the background
+        self.rect.set_animated(False)
+        self.background = None
+        # Update stored corner positions for new rectangle
+        self.set_corners()
+        # redraw the full figure
+        self.canvas.draw()
+
+    def disconnect(self):
+        """Disconnect all callbacks."""
+        self.canvas.mpl_disconnect(self.cidpress)
+        self.canvas.mpl_disconnect(self.cidrelease)
+        self.canvas.mpl_disconnect(self.cidmotion)
+        self.canvas.mpl_disconnect(self.cidclose)
+        self.unfinished = False
+
+    def on_close(self, event):
+       self.unfinished = False
+
+
+def draw_box(grayscale_image, title=None):
+    """ Passed (2D grayscale) image data will be rendered in an interactive qt matplotlib axes,
+    drawing a rectangle on this image and closing the axes will return
+    coordinates of the drawn box """
+    default_backend = mpl.get_backend()
+    mpl.use("QtAgg")
+
+    fig, ax = plt.subplots(figsize=[13,8], constrained_layout=True)
+
+    ax.set_title('Select Rectangle: Click and Drag' if title == None else title, fontsize=20)
+    ax.set_xlabel("Pixels - x", fontsize=16)
+    ax.set_ylabel("Pixels - y", fontsize=16)
+
+    ylen, xlen = grayscale_image.shape
+    ax.imshow(grayscale_image, cmap='gist_gray')
+
+    ax.set_xlim(0, xlen)
+    ax.set_ylim(ylen, 0)
+
+    rect = ax.bar(xlen/2, ylen/4, xlen/4, bottom=ylen/10, color='red', alpha=0.2)[0]
+    drawn_box = DrawBox(rect, unfinished=True)
+
+    plt.show()
+    # Wait until the figure window has been closed before returning function
+    while drawn_box.unfinished:
+        plt.pause(5e-3)
+
+    mpl.use(default_backend)
+
+    return drawn_box.corners
+
+
+
+if "__main__" in __name__:
+    from glob import glob
+    import matplotlib.image as img
+
+    try:
+        im_path = glob("../../0_Research/ADI_project/MOKE/Data/ADI_wfr3/linear_field/*png")[5]
+        im_data = img.imread(im_path)
+
+        test = draw_box(im_data)
+        print(f"Rectangle Corners = {test}")
+    except:
+        None
